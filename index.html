@@ -1,0 +1,744 @@
+vimport React, { useState, useEffect, useCallback } from 'react';
+
+// --- Komponen Ikon Sederhana (Emoji) ---
+const Icon = ({ name, className }) => {
+  let iconChar = '';
+  switch (name) {
+    case 'home': iconChar = '🏠'; break;
+    case 'add': iconChar = '➕'; break;
+    case 'history': iconChar = '📜'; break;
+    case 'check': iconChar = '✓'; break;
+    case 'uncheck': iconChar = '○'; break;
+    case 'close': iconChar = '✕'; break;
+    default: iconChar = '?';
+  }
+  return <span className={className}>{iconChar}</span>;
+};
+
+// --- Data Awal & Motivasi ---
+const DEFAULT_TASKS = [
+  { id: '1', title: 'Sholat Subuh', isDefault: true, completed: false, completed_at: null },
+  { id: '2', title: 'Sholat Dzuhur', isDefault: true, completed: false, completed_at: null },
+  { id: '3', title: 'Sholat Ashar', isDefault: true, completed: false, completed_at: null },
+  { id: '4', title: 'Sholat Maghrib', isDefault: true, completed: false, completed_at: null },
+  { id: '5', title: 'Sholat Isya', isDefault: true, completed: false, completed_at: null },
+  { id: '6', title: 'Tilawah Al-Qur\'an', isDefault: true, completed: false, completed_at: null },
+  { id: '7', title: 'Dzikir Pagi & Petang', isDefault: true, completed: false, completed_at: null },
+  { id: '8', title: 'Sedekah', isDefault: true, completed: false, completed_at: null },
+  { id: '9', title: 'Belajar Agama (15 menit)', isDefault: true, completed: false, completed_at: null },
+];
+
+const MOTIVATIONAL_QUOTES = [
+  { text: "Barangsiapa yang menempuh suatu jalan untuk menuntut ilmu, maka Allah akan memudahkan jalannya menuju surga.", source: "HR. Muslim" },
+  { text: "Dan dirikanlah shalat, tunaikanlah zakat dan ruku'lah beserta orang-orang yang ruku'.", source: "QS. Al-Baqarah: 43" },
+  { text: "Amalan yang paling dicintai oleh Allah adalah amalan yang kontinu (istiqomah) walaupun sedikit.", source: "HR. Muslim" },
+  { text: "Maka sesungguhnya beserta kesulitan ada kemudahan, sesungguhnya beserta kesulitan itu ada kemudahan.", source: "QS. Al-Insyirah: 5-6" }
+];
+
+// --- Komponen Utama Aplikasi ---
+export default function App() {
+  const [tasks, setTasks] = useState([]);
+  const [currentView, setCurrentView] = useState('Home'); // Home, History
+  const [isAddModalVisible, setAddModalVisible] = useState(false);
+  const [isMotivationModalVisible, setMotivationModalVisible] = useState(false);
+  const [isRecommendationModalVisible, setRecommendationModalVisible] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [randomQuote, setRandomQuote] = useState(MOTIVATIONAL_QUOTES[0]);
+  const [recommendations, setRecommendations] = useState([]);
+  const [isLoadingRecommendations, setIsLoadingRecommendations] = useState(false);
+
+  // --- Fungsi untuk mengelola data (localStorage for Web) ---
+  const loadTasks = useCallback(async () => {
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const storedTasks = localStorage.getItem(`@tasks_${today}`);
+      if (storedTasks !== null) {
+        setTasks(JSON.parse(storedTasks));
+      } else {
+        setTasks(DEFAULT_TASKS.map(t => ({...t, completed: false, completed_at: null})));
+      }
+    } catch (e) {
+      console.error("Gagal memuat data:", e);
+    }
+  }, []);
+
+  const saveTasks = async (newTasks) => {
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const jsonValue = JSON.stringify(newTasks);
+      localStorage.setItem(`@tasks_${today}`, jsonValue);
+    } catch (e) {
+      console.error("Gagal menyimpan data:", e);
+    }
+  };
+  
+  // --- Efek untuk memuat data saat aplikasi dibuka & reset harian ---
+  useEffect(() => {
+    loadTasks();
+    const interval = setInterval(() => {
+        const today = new Date().toISOString().split('T')[0];
+        if (!localStorage.getItem(`@tasks_${today}`)) {
+            loadTasks();
+        }
+    }, 60000);
+    return () => clearInterval(interval);
+  }, [loadTasks]);
+
+  // --- Efek untuk menyimpan data setiap kali ada perubahan ---
+  useEffect(() => {
+    if (tasks.length > 0) {
+      saveTasks(tasks);
+      
+      const allCompleted = tasks.every(task => task.completed);
+      if (allCompleted && !isMotivationModalVisible) {
+        const randomIndex = Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length);
+        setRandomQuote(MOTIVATIONAL_QUOTES[randomIndex]);
+        setMotivationModalVisible(true);
+      }
+    }
+  }, [tasks]);
+
+  // --- Fungsi Handler untuk Aksi Pengguna ---
+  const handleToggleTask = (id) => {
+    const newTasks = tasks.map(task => {
+      if (task.id === id) {
+        const isCompleted = !task.completed;
+        return { ...task, completed: isCompleted, completed_at: isCompleted ? new Date().toISOString() : null };
+      }
+      return task;
+    });
+    setTasks(newTasks);
+  };
+
+  const handleAddTask = (title) => {
+    if (title.trim() === '') {
+      alert("Nama aktivitas tidak boleh kosong.");
+      return;
+    }
+    const newTask = {
+      id: Date.now().toString(),
+      title: title,
+      isDefault: false,
+      completed: false,
+      completed_at: null,
+    };
+    setTasks(prevTasks => [...prevTasks, newTask]);
+    setNewTaskTitle('');
+    setAddModalVisible(false);
+  };
+  
+  const handleDeleteTask = (id) => {
+      const newTasks = tasks.filter(task => task.id !== id);
+      setTasks(newTasks);
+  }
+
+  // --- Fungsi Gemini API ---
+  const fetchRecommendations = async () => {
+    setIsLoadingRecommendations(true);
+    setRecommendations([]);
+    setRecommendationModalVisible(true);
+
+    const apiKey = ""; // Biarkan kosong, akan diisi oleh sistem
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+    
+    const existingTasks = tasks.map(t => t.title).join(', ');
+    const prompt = `Berikan 3 rekomendasi aktivitas Islami harian yang singkat dan mudah dilakukan, selain dari: ${existingTasks}. Contoh: "Menjenguk teman yang sakit", "Membaca 1 halaman buku Islami", "Sholat Dhuha 2 rakaat". Berikan jawaban hanya dalam format JSON array of strings. Contoh: ["Aktivitas 1", "Aktivitas 2", "Aktivitas 3"]`;
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+          }
+        })
+      });
+      const result = await response.json();
+      const textResponse = result.candidates[0].content.parts[0].text;
+      const parsedRecommendations = JSON.parse(textResponse);
+      setRecommendations(parsedRecommendations);
+    } catch (error) {
+      console.error("Error fetching recommendations:", error);
+      setRecommendations(["Gagal memuat rekomendasi, coba lagi."]);
+    } finally {
+      setIsLoadingRecommendations(false);
+    }
+  };
+
+
+  // --- Komponen-komponen Tampilan ---
+  const TaskItem = ({ item }) => (
+    <div 
+      onClick={() => handleToggleTask(item.id)} 
+      className="bg-white p-4 rounded-lg flex items-center justify-between mb-3 shadow-sm cursor-pointer hover:shadow-md transition-shadow"
+    >
+      <div className="flex items-center flex-1">
+        <Icon name={item.completed ? 'check' : 'uncheck'} className={`text-xl mr-4 ${item.completed ? 'text-green-500' : 'text-green-500'}`} />
+        <p className={`text-base ${item.completed ? 'line-through text-gray-400' : 'text-gray-800'}`}>
+          {item.title}
+        </p>
+      </div>
+      {!item.isDefault && (
+         <button onClick={(e) => { e.stopPropagation(); handleDeleteTask(item.id); }} className="px-3 py-1 bg-red-100 text-red-600 text-xs rounded-md hover:bg-red-200">
+             Hapus
+         </button>
+      )}
+    </div>
+  );
+  
+  const HistoryView = () => {
+    // ... (kode HistoryView tidak berubah)
+    const [historyData, setHistoryData] = useState({});
+
+    useEffect(() => {
+        const fetchHistory = () => {
+            const today = new Date();
+            const last7DaysData = {};
+            for (let i = 0; i < 7; i++) {
+                const day = new Date(today);
+                day.setDate(today.getDate() - i);
+                const dateString = day.toISOString().split('T')[0];
+                try {
+                    const storedTasks = localStorage.getItem(`@tasks_${dateString}`);
+                    if (storedTasks) {
+                        const parsedTasks = JSON.parse(storedTasks);
+                        const completedTasks = parsedTasks.filter(t => t.completed);
+                        if (completedTasks.length > 0) {
+                           last7DaysData[dateString] = completedTasks;
+                        }
+                    }
+                } catch (e) {
+                    console.error("Gagal memuat riwayat:", e);
+                }
+            }
+            setHistoryData(last7DaysData);
+        };
+        fetchHistory();
+    }, []);
+
+    const dates = Object.keys(historyData).sort((a, b) => new Date(b) - new Date(a));
+
+    if (dates.length === 0) {
+        return <p className="text-center mt-12 text-gray-500">Belum ada riwayat ibadah yang tercatat.</p>;
+    }
+
+    return (
+        <div className="overflow-y-auto pb-24">
+            {dates.map(date => (
+                <div key={date} className="mb-5 bg-white p-4 rounded-lg shadow-sm">
+                    <p className="text-base font-bold text-gray-800 mb-3 pb-2 border-b border-gray-200">
+                        {new Date(date).toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                    </p>
+                    {historyData[date].map(task => (
+                        <div key={task.id} className="flex items-center py-1">
+                             <Icon name='check' className="text-green-500 text-sm mr-3" />
+                             <p className="text-gray-700">{task.title}</p>
+                        </div>
+                    ))}
+                </div>
+            ))}
+        </div>
+    );
+  };
+
+  const HomeView = () => {
+    const completedCount = tasks.filter(t => t.completed).length;
+    const totalCount = tasks.length;
+    const progress = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
+
+    return (
+      <>
+        <div className="pt-5 pb-3">
+          <h1 className="text-2xl font-bold text-gray-800">
+            {new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}
+          </h1>
+          <p className="text-gray-600">{completedCount} / {totalCount} Selesai</p>
+        </div>
+        <div className="w-full bg-gray-200 rounded-full h-2.5 mb-2">
+            <div className="bg-green-500 h-2.5 rounded-full transition-all duration-500" style={{ width: `${progress}%` }}></div>
+        </div>
+        <button 
+          onClick={fetchRecommendations}
+          className="w-full text-center py-3 px-4 mb-4 bg-teal-500 text-white rounded-lg font-semibold hover:bg-teal-600 transition shadow-sm flex items-center justify-center"
+        >
+          ✨ Rekomendasi Aktivitas
+        </button>
+        <div className="overflow-y-auto pb-36">
+            {tasks.length > 0 ? (
+                tasks.map(item => <TaskItem key={item.id} item={item} />)
+            ) : (
+                <p className="text-center mt-12 text-gray-500">Belum ada aktivitas hari ini.</p>
+            )}
+        </div>
+      </>
+    );
+  };
+
+  const renderContent = () => {
+    switch (currentView) {
+      case 'Home': return <HomeView />;
+      case 'History': return <HistoryView />;
+      default: return null;
+    }
+  };
+
+  return (
+    <div className="font-sans antialiased bg-blue-50 w-full h-screen flex flex-col max-w-md mx-auto shadow-lg">
+      <main className="flex-1 px-5 overflow-hidden">
+        {renderContent()}
+      </main>
+
+      {/* --- Modal Tambah Aktivitas Manual --- */}
+      {isAddModalVisible && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
+          <div className="bg-white rounded-2xl p-8 shadow-xl w-11/12 max-w-sm">
+            <h2 className="text-xl font-bold mb-4 text-center">Tambah Aktivitas Baru</h2>
+            <input
+              type="text"
+              className="w-full p-3 border border-gray-300 rounded-lg mb-5 focus:outline-none focus:ring-2 focus:ring-green-400"
+              placeholder="Contoh: Baca buku sirah"
+              value={newTaskTitle}
+              onChange={(e) => setNewTaskTitle(e.target.value)}
+            />
+            <div className="flex justify-between gap-3">
+                <button className="flex-1 py-3 bg-red-500 text-white rounded-lg font-semibold hover:bg-red-600 transition" onClick={() => setAddModalVisible(false)}>Batal</button>
+                <button className="flex-1 py-3 bg-green-500 text-white rounded-lg font-semibold hover:bg-green-600 transition" onClick={() => handleAddTask(newTaskTitle)}>Simpan</button>
+            </div>
+          </div>
+        </div>
+      )}
+      
+      {/* --- Modal Rekomendasi Gemini --- */}
+      {isRecommendationModalVisible && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
+          <div className="bg-white rounded-2xl p-8 shadow-xl w-11/12 max-w-sm">
+            <h2 className="text-xl font-bold mb-4 text-center">✨ Rekomendasi untuk Anda</h2>
+            {isLoadingRecommendations ? (
+              <div className="flex justify-center items-center h-24">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-500"></div>
+                <p className="ml-3 text-gray-600">Mencari inspirasi...</p>
+              </div>
+            ) : (
+              <div>
+                {recommendations.map((rec, index) => (
+                  <button 
+                    key={index} 
+                    onClick={() => { handleAddTask(rec); setRecommendationModalVisible(false); }}
+                    className="w-full text-left p-3 mb-2 bg-gray-100 rounded-lg hover:bg-teal-100 transition"
+                  >
+                    {rec}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button className="w-full mt-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300 transition" onClick={() => setRecommendationModalVisible(false)}>Tutup</button>
+          </div>
+        </div>
+      )}
+
+      {/* --- Modal Motivasi --- */}
+      {isMotivationModalVisible && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
+          <div className="bg-white rounded-2xl p-8 shadow-xl w-11/12 max-w-sm text-center">
+            <h2 className="text-2xl font-bold text-green-500 mb-3">MasyaAllah, Hebat!</h2>
+            <p className="text-base italic text-gray-700 mb-2">"{randomQuote.text}"</p>
+            <p className="text-sm text-gray-500 mb-6">({randomQuote.source})</p>
+            <button className="w-full py-3 bg-green-500 text-white rounded-lg font-semibold hover:bg-green-600 transition" onClick={() => setMotivationModalVisible(false)}>Alhamdulillah</button>
+          </div>
+        </div>
+      )}
+
+      {/* --- Navigasi Bawah --- */}
+      <nav className="relative bg-white border-t border-gray-200 flex justify-around items-center h-16">
+        <button className="flex flex-col items-center justify-center w-full" onClick={() => setCurrentView('Home')}>
+          <Icon name="home" className={`text-2xl ${currentView === 'Home' ? 'text-green-500' : 'text-gray-400'}`} />
+          <span className={`text-xs ${currentView === 'Home' ? 'text-green-500' : 'text-gray-500'}`}>Home</span>
+        </button>
+        <button 
+          className="absolute -top-8 w-16 h-16 rounded-full bg-green-500 flex justify-center items-center text-white text-3xl shadow-lg hover:bg-green-600 transition"
+          onClick={() => setAddModalVisible(true)}
+        >
+          <Icon name="add" />
+        </button>
+        <button className="flex flex-col items-center justify-center w-full" onClick={() => setCurrentView('History')}>
+          <Icon name="history" className={`text-2xl ${currentView === 'History' ? 'text-green-500' : 'text-gray-400'}`} />
+          <span className={`text-xs ${currentView === 'History' ? 'text-green-500' : 'text-gray-500'}`}>Riwayat</span>
+        </button>
+      </nav>
+    </div>
+  );
+}
+import React, { useState, useEffect, useCallback } from 'react';
+
+// --- Komponen Ikon Sederhana (Emoji) ---
+const Icon = ({ name, className }) => {
+  let iconChar = '';
+  switch (name) {
+    case 'home': iconChar = '🏠'; break;
+    case 'add': iconChar = '➕'; break;
+    case 'history': iconChar = '📜'; break;
+    case 'check': iconChar = '✓'; break;
+    case 'uncheck': iconChar = '○'; break;
+    case 'close': iconChar = '✕'; break;
+    default: iconChar = '?';
+  }
+  return <span className={className}>{iconChar}</span>;
+};
+
+// --- Data Awal & Motivasi ---
+const DEFAULT_TASKS = [
+  { id: '1', title: 'Sholat Subuh', isDefault: true, completed: false, completed_at: null },
+  { id: '2', title: 'Sholat Dzuhur', isDefault: true, completed: false, completed_at: null },
+  { id: '3', title: 'Sholat Ashar', isDefault: true, completed: false, completed_at: null },
+  { id: '4', title: 'Sholat Maghrib', isDefault: true, completed: false, completed_at: null },
+  { id: '5', title: 'Sholat Isya', isDefault: true, completed: false, completed_at: null },
+  { id: '6', title: 'Tilawah Al-Qur\'an', isDefault: true, completed: false, completed_at: null },
+  { id: '7', title: 'Dzikir Pagi & Petang', isDefault: true, completed: false, completed_at: null },
+  { id: '8', title: 'Sedekah', isDefault: true, completed: false, completed_at: null },
+  { id: '9', title: 'Belajar Agama (15 menit)', isDefault: true, completed: false, completed_at: null },
+];
+
+const MOTIVATIONAL_QUOTES = [
+  { text: "Barangsiapa yang menempuh suatu jalan untuk menuntut ilmu, maka Allah akan memudahkan jalannya menuju surga.", source: "HR. Muslim" },
+  { text: "Dan dirikanlah shalat, tunaikanlah zakat dan ruku'lah beserta orang-orang yang ruku'.", source: "QS. Al-Baqarah: 43" },
+  { text: "Amalan yang paling dicintai oleh Allah adalah amalan yang kontinu (istiqomah) walaupun sedikit.", source: "HR. Muslim" },
+  { text: "Maka sesungguhnya beserta kesulitan ada kemudahan, sesungguhnya beserta kesulitan itu ada kemudahan.", source: "QS. Al-Insyirah: 5-6" }
+];
+
+// --- Komponen Utama Aplikasi ---
+export default function App() {
+  const [tasks, setTasks] = useState([]);
+  const [currentView, setCurrentView] = useState('Home'); // Home, History
+  const [isAddModalVisible, setAddModalVisible] = useState(false);
+  const [isMotivationModalVisible, setMotivationModalVisible] = useState(false);
+  const [isRecommendationModalVisible, setRecommendationModalVisible] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [randomQuote, setRandomQuote] = useState(MOTIVATIONAL_QUOTES[0]);
+  const [recommendations, setRecommendations] = useState([]);
+  const [isLoadingRecommendations, setIsLoadingRecommendations] = useState(false);
+
+  // --- Fungsi untuk mengelola data (localStorage for Web) ---
+  const loadTasks = useCallback(async () => {
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const storedTasks = localStorage.getItem(`@tasks_${today}`);
+      if (storedTasks !== null) {
+        setTasks(JSON.parse(storedTasks));
+      } else {
+        setTasks(DEFAULT_TASKS.map(t => ({...t, completed: false, completed_at: null})));
+      }
+    } catch (e) {
+      console.error("Gagal memuat data:", e);
+    }
+  }, []);
+
+  const saveTasks = async (newTasks) => {
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const jsonValue = JSON.stringify(newTasks);
+      localStorage.setItem(`@tasks_${today}`, jsonValue);
+    } catch (e) {
+      console.error("Gagal menyimpan data:", e);
+    }
+  };
+  
+  // --- Efek untuk memuat data saat aplikasi dibuka & reset harian ---
+  useEffect(() => {
+    loadTasks();
+    const interval = setInterval(() => {
+        const today = new Date().toISOString().split('T')[0];
+        if (!localStorage.getItem(`@tasks_${today}`)) {
+            loadTasks();
+        }
+    }, 60000);
+    return () => clearInterval(interval);
+  }, [loadTasks]);
+
+  // --- Efek untuk menyimpan data setiap kali ada perubahan ---
+  useEffect(() => {
+    if (tasks.length > 0) {
+      saveTasks(tasks);
+      
+      const allCompleted = tasks.every(task => task.completed);
+      if (allCompleted && !isMotivationModalVisible) {
+        const randomIndex = Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length);
+        setRandomQuote(MOTIVATIONAL_QUOTES[randomIndex]);
+        setMotivationModalVisible(true);
+      }
+    }
+  }, [tasks]);
+
+  // --- Fungsi Handler untuk Aksi Pengguna ---
+  const handleToggleTask = (id) => {
+    const newTasks = tasks.map(task => {
+      if (task.id === id) {
+        const isCompleted = !task.completed;
+        return { ...task, completed: isCompleted, completed_at: isCompleted ? new Date().toISOString() : null };
+      }
+      return task;
+    });
+    setTasks(newTasks);
+  };
+
+  const handleAddTask = (title) => {
+    if (title.trim() === '') {
+      alert("Nama aktivitas tidak boleh kosong.");
+      return;
+    }
+    const newTask = {
+      id: Date.now().toString(),
+      title: title,
+      isDefault: false,
+      completed: false,
+      completed_at: null,
+    };
+    setTasks(prevTasks => [...prevTasks, newTask]);
+    setNewTaskTitle('');
+    setAddModalVisible(false);
+  };
+  
+  const handleDeleteTask = (id) => {
+      const newTasks = tasks.filter(task => task.id !== id);
+      setTasks(newTasks);
+  }
+
+  // --- Fungsi Gemini API ---
+  const fetchRecommendations = async () => {
+    setIsLoadingRecommendations(true);
+    setRecommendations([]);
+    setRecommendationModalVisible(true);
+
+    const apiKey = ""; // Biarkan kosong, akan diisi oleh sistem
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+    
+    const existingTasks = tasks.map(t => t.title).join(', ');
+    const prompt = `Berikan 3 rekomendasi aktivitas Islami harian yang singkat dan mudah dilakukan, selain dari: ${existingTasks}. Contoh: "Menjenguk teman yang sakit", "Membaca 1 halaman buku Islami", "Sholat Dhuha 2 rakaat". Berikan jawaban hanya dalam format JSON array of strings. Contoh: ["Aktivitas 1", "Aktivitas 2", "Aktivitas 3"]`;
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+          }
+        })
+      });
+      const result = await response.json();
+      const textResponse = result.candidates[0].content.parts[0].text;
+      const parsedRecommendations = JSON.parse(textResponse);
+      setRecommendations(parsedRecommendations);
+    } catch (error) {
+      console.error("Error fetching recommendations:", error);
+      setRecommendations(["Gagal memuat rekomendasi, coba lagi."]);
+    } finally {
+      setIsLoadingRecommendations(false);
+    }
+  };
+
+
+  // --- Komponen-komponen Tampilan ---
+  const TaskItem = ({ item }) => (
+    <div 
+      onClick={() => handleToggleTask(item.id)} 
+      className="bg-white p-4 rounded-lg flex items-center justify-between mb-3 shadow-sm cursor-pointer hover:shadow-md transition-shadow"
+    >
+      <div className="flex items-center flex-1">
+        <Icon name={item.completed ? 'check' : 'uncheck'} className={`text-xl mr-4 ${item.completed ? 'text-green-500' : 'text-green-500'}`} />
+        <p className={`text-base ${item.completed ? 'line-through text-gray-400' : 'text-gray-800'}`}>
+          {item.title}
+        </p>
+      </div>
+      {!item.isDefault && (
+         <button onClick={(e) => { e.stopPropagation(); handleDeleteTask(item.id); }} className="px-3 py-1 bg-red-100 text-red-600 text-xs rounded-md hover:bg-red-200">
+             Hapus
+         </button>
+      )}
+    </div>
+  );
+  
+  const HistoryView = () => {
+    // ... (kode HistoryView tidak berubah)
+    const [historyData, setHistoryData] = useState({});
+
+    useEffect(() => {
+        const fetchHistory = () => {
+            const today = new Date();
+            const last7DaysData = {};
+            for (let i = 0; i < 7; i++) {
+                const day = new Date(today);
+                day.setDate(today.getDate() - i);
+                const dateString = day.toISOString().split('T')[0];
+                try {
+                    const storedTasks = localStorage.getItem(`@tasks_${dateString}`);
+                    if (storedTasks) {
+                        const parsedTasks = JSON.parse(storedTasks);
+                        const completedTasks = parsedTasks.filter(t => t.completed);
+                        if (completedTasks.length > 0) {
+                           last7DaysData[dateString] = completedTasks;
+                        }
+                    }
+                } catch (e) {
+                    console.error("Gagal memuat riwayat:", e);
+                }
+            }
+            setHistoryData(last7DaysData);
+        };
+        fetchHistory();
+    }, []);
+
+    const dates = Object.keys(historyData).sort((a, b) => new Date(b) - new Date(a));
+
+    if (dates.length === 0) {
+        return <p className="text-center mt-12 text-gray-500">Belum ada riwayat ibadah yang tercatat.</p>;
+    }
+
+    return (
+        <div className="overflow-y-auto pb-24">
+            {dates.map(date => (
+                <div key={date} className="mb-5 bg-white p-4 rounded-lg shadow-sm">
+                    <p className="text-base font-bold text-gray-800 mb-3 pb-2 border-b border-gray-200">
+                        {new Date(date).toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                    </p>
+                    {historyData[date].map(task => (
+                        <div key={task.id} className="flex items-center py-1">
+                             <Icon name='check' className="text-green-500 text-sm mr-3" />
+                             <p className="text-gray-700">{task.title}</p>
+                        </div>
+                    ))}
+                </div>
+            ))}
+        </div>
+    );
+  };
+
+  const HomeView = () => {
+    const completedCount = tasks.filter(t => t.completed).length;
+    const totalCount = tasks.length;
+    const progress = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
+
+    return (
+      <>
+        <div className="pt-5 pb-3">
+          <h1 className="text-2xl font-bold text-gray-800">
+            {new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}
+          </h1>
+          <p className="text-gray-600">{completedCount} / {totalCount} Selesai</p>
+        </div>
+        <div className="w-full bg-gray-200 rounded-full h-2.5 mb-2">
+            <div className="bg-green-500 h-2.5 rounded-full transition-all duration-500" style={{ width: `${progress}%` }}></div>
+        </div>
+        <button 
+          onClick={fetchRecommendations}
+          className="w-full text-center py-3 px-4 mb-4 bg-teal-500 text-white rounded-lg font-semibold hover:bg-teal-600 transition shadow-sm flex items-center justify-center"
+        >
+          ✨ Rekomendasi Aktivitas
+        </button>
+        <div className="overflow-y-auto pb-36">
+            {tasks.length > 0 ? (
+                tasks.map(item => <TaskItem key={item.id} item={item} />)
+            ) : (
+                <p className="text-center mt-12 text-gray-500">Belum ada aktivitas hari ini.</p>
+            )}
+        </div>
+      </>
+    );
+  };
+
+  const renderContent = () => {
+    switch (currentView) {
+      case 'Home': return <HomeView />;
+      case 'History': return <HistoryView />;
+      default: return null;
+    }
+  };
+
+  return (
+    <div className="font-sans antialiased bg-blue-50 w-full h-screen flex flex-col max-w-md mx-auto shadow-lg">
+      <main className="flex-1 px-5 overflow-hidden">
+        {renderContent()}
+      </main>
+
+      {/* --- Modal Tambah Aktivitas Manual --- */}
+      {isAddModalVisible && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
+          <div className="bg-white rounded-2xl p-8 shadow-xl w-11/12 max-w-sm">
+            <h2 className="text-xl font-bold mb-4 text-center">Tambah Aktivitas Baru</h2>
+            <input
+              type="text"
+              className="w-full p-3 border border-gray-300 rounded-lg mb-5 focus:outline-none focus:ring-2 focus:ring-green-400"
+              placeholder="Contoh: Baca buku sirah"
+              value={newTaskTitle}
+              onChange={(e) => setNewTaskTitle(e.target.value)}
+            />
+            <div className="flex justify-between gap-3">
+                <button className="flex-1 py-3 bg-red-500 text-white rounded-lg font-semibold hover:bg-red-600 transition" onClick={() => setAddModalVisible(false)}>Batal</button>
+                <button className="flex-1 py-3 bg-green-500 text-white rounded-lg font-semibold hover:bg-green-600 transition" onClick={() => handleAddTask(newTaskTitle)}>Simpan</button>
+            </div>
+          </div>
+        </div>
+      )}
+      
+      {/* --- Modal Rekomendasi Gemini --- */}
+      {isRecommendationModalVisible && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
+          <div className="bg-white rounded-2xl p-8 shadow-xl w-11/12 max-w-sm">
+            <h2 className="text-xl font-bold mb-4 text-center">✨ Rekomendasi untuk Anda</h2>
+            {isLoadingRecommendations ? (
+              <div className="flex justify-center items-center h-24">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-500"></div>
+                <p className="ml-3 text-gray-600">Mencari inspirasi...</p>
+              </div>
+            ) : (
+              <div>
+                {recommendations.map((rec, index) => (
+                  <button 
+                    key={index} 
+                    onClick={() => { handleAddTask(rec); setRecommendationModalVisible(false); }}
+                    className="w-full text-left p-3 mb-2 bg-gray-100 rounded-lg hover:bg-teal-100 transition"
+                  >
+                    {rec}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button className="w-full mt-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300 transition" onClick={() => setRecommendationModalVisible(false)}>Tutup</button>
+          </div>
+        </div>
+      )}
+
+      {/* --- Modal Motivasi --- */}
+      {isMotivationModalVisible && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
+          <div className="bg-white rounded-2xl p-8 shadow-xl w-11/12 max-w-sm text-center">
+            <h2 className="text-2xl font-bold text-green-500 mb-3">MasyaAllah, Hebat!</h2>
+            <p className="text-base italic text-gray-700 mb-2">"{randomQuote.text}"</p>
+            <p className="text-sm text-gray-500 mb-6">({randomQuote.source})</p>
+            <button className="w-full py-3 bg-green-500 text-white rounded-lg font-semibold hover:bg-green-600 transition" onClick={() => setMotivationModalVisible(false)}>Alhamdulillah</button>
+          </div>
+        </div>
+      )}
+
+      {/* --- Navigasi Bawah --- */}
+      <nav className="relative bg-white border-t border-gray-200 flex justify-around items-center h-16">
+        <button className="flex flex-col items-center justify-center w-full" onClick={() => setCurrentView('Home')}>
+          <Icon name="home" className={`text-2xl ${currentView === 'Home' ? 'text-green-500' : 'text-gray-400'}`} />
+          <span className={`text-xs ${currentView === 'Home' ? 'text-green-500' : 'text-gray-500'}`}>Home</span>
+        </button>
+        <button 
+          className="absolute -top-8 w-16 h-16 rounded-full bg-green-500 flex justify-center items-center text-white text-3xl shadow-lg hover:bg-green-600 transition"
+          onClick={() => setAddModalVisible(true)}
+        >
+          <Icon name="add" />
+        </button>
+        <button className="flex flex-col items-center justify-center w-full" onClick={() => setCurrentView('History')}>
+          <Icon name="history" className={`text-2xl ${currentView === 'History' ? 'text-green-500' : 'text-gray-400'}`} />
+          <span className={`text-xs ${currentView === 'History' ? 'text-green-500' : 'text-gray-500'}`}>Riwayat</span>
+        </button>
+      </nav>
+    </div>
+  );
+}
